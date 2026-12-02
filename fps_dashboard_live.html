@@ -1908,16 +1908,57 @@ function showShopList(filter) {
   document.getElementById('shoplist-title').textContent = '🏪 ' + (filter.title || 'கடைகள்');
   document.getElementById('shoplist-count').textContent = shopListRows.length + ' கடைகள் — ' + shopListLabel;
 
-  const showCols = ['serial','shopcode','shopname','block','society','timetype','area','pos','cards','seller','phone'];
-  const head = '<tr>' + showCols.map(k=>{
+  const showCols = ['serial','shopcode','shopname','society','timetype','area','pos','cards','seller','phone'];
+  const head = '<tr><th style="min-width:32px">#</th>' + showCols.map(k=>{
     const lbl = (SHOPLIST_FIELDS.find(f=>f[0]===k)||[,k])[1];
     return `<th>${lbl}</th>`;
   }).join('') + '</tr>';
-  const body = shopListRows.map(r=>'<tr>'+showCols.map(k=>{
-    let v = g(r,k); if(k==='taluk') v=fmtTaluk(v);
-    const cls = (k==='shopcode'||k==='cards')?'td-mono':'';
-    return `<td class="${cls}">${v}</td>`;
-  }).join('')+'</tr>').join('');
+
+  // Group by block
+  const blockOrder = [...new Set(shopListRows.map(r=>g(r,'block')).filter(Boolean))].sort(cmpBlock);
+  const blockGroups = {};
+  shopListRows.forEach(r => {
+    const blk = g(r,'block') || '—';
+    if (!blockGroups[blk]) blockGroups[blk] = [];
+    blockGroups[blk].push(r);
+  });
+
+  // Decide whether to show block separators (suppress if filter already locked to one block)
+  const isSingleBlock = blockOrder.length <= 1;
+
+  let rowNum = 0;
+  let body = '';
+  blockOrder.forEach(blk => {
+    const bRows = blockGroups[blk];
+    if (!isSingleBlock) {
+      const bFull = bRows.filter(r=>g(r,'timetype')==='முழுநேரம்').length;
+      const bPart = bRows.filter(r=>g(r,'timetype')==='பகுதிநேரம்').length;
+      body += `<tr>
+        <td colspan="${showCols.length+1}"
+          style="background:#1e293b;padding:7px 10px;font-size:11px;font-weight:700;
+                 color:#93c5fd;border-top:2px solid #4f8ef755;border-bottom:1px solid #4f8ef733;
+                 position:sticky;top:33px;z-index:1;">
+          📍 ${blk}
+          <span style="font-weight:400;color:var(--muted);margin-left:10px">${bRows.length} கடைகள்</span>
+          <span style="margin-left:8px;color:#bbf7d0;font-size:10px">முழுநேரம்: ${bFull}</span>
+          <span style="margin-left:6px;color:#fef3c7;font-size:10px">பகுதிநேரம்: ${bPart}</span>
+        </td>
+      </tr>`;
+    }
+    bRows.forEach(r => {
+      rowNum++;
+      const even = rowNum % 2 === 0;
+      body += `<tr style="${even?'background:#0f1117':''}">
+        <td class="td-mono" style="color:var(--muted);font-size:10px">${rowNum}</td>
+        ${showCols.map(k=>{
+          let v = g(r,k); if(k==='taluk') v=fmtTaluk(v);
+          const cls = (k==='shopcode'||k==='cards')?'td-mono':'';
+          return `<td class="${cls}">${v}</td>`;
+        }).join('')}
+      </tr>`;
+    });
+  });
+
   document.getElementById('shoplist-table-wrap').innerHTML =
     shopListRows.length ? `<table>${head}${body}</table>` : '<div style="padding:24px;text-align:center;color:var(--muted)">இந்த தேர்வுக்கு கடைகள் இல்லை</div>';
 
@@ -7227,12 +7268,22 @@ function exportSchedulePdf() {
     const siblingIdx   = siblingShops.findIndex(x => g(x,'shopcode')===g(r,'shopcode'));
 
     function renderDetail(row) {
+      // copy-to-clipboard helper
+      const cpBtn = (val) => `<button onclick="navigator.clipboard.writeText('${String(val).replace(/'/g,"\\'")}').then(()=>{this.textContent='✓';setTimeout(()=>this.textContent='⎘',1200)})"
+        title="நகலெடு"
+        style="flex-shrink:0;background:none;border:1px solid var(--border);border-radius:5px;
+               padding:1px 6px;font-size:10px;color:var(--muted);cursor:pointer;
+               line-height:1.6;transition:color .1s,border-color .1s"
+        onmouseover="this.style.color='var(--teal)';this.style.borderColor='var(--teal)'"
+        onmouseout="this.style.color='var(--muted)';this.style.borderColor='var(--border)'">⎘</button>`;
+
       const fld = (k, icon='') => {
         const val = g(row, k);
         if (!val) return '';
-        return `<div style="display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--border,#2a3045)">
-          <span style="min-width:170px;font-size:10px;color:var(--muted);padding-top:1px">${icon} ${COLS[k]||k}</span>
+        return `<div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--border,#2a3045)">
+          <span style="min-width:150px;font-size:10px;color:var(--muted)">${icon} ${COLS[k]||k}</span>
           <span style="font-size:12px;color:var(--text);font-weight:500;flex:1">${val}</span>
+          ${cpBtn(val)}
         </div>`;
       };
 
@@ -7329,7 +7380,26 @@ function exportSchedulePdf() {
             </button>
             <button onclick="gspShowSocietyFromDetail('${soc}','${blk}')"
               style="flex:1;background:#2d2000;border:1px solid #f5a623;color:#fcd34d;border-radius:8px;padding:8px;font-size:11px;cursor:pointer;font-family:inherit">
-              🏢 நிறுவன விவரம் காண
+              🏢 நிறுவன விவரம்
+            </button>
+            <button onclick="
+              const r=window._gspCurrentShopRow;
+              const lines=[
+                'கடை குறியீடு: '+('${g(row,'shopcode')}'),
+                'கடை பெயர்: '+('${(g(row,'shopname')||'').replace(/'/g,"\\'")}'),
+                'ஒன்றியம்: '+('${(g(row,'block')||'').replace(/'/g,"\\'")}'),
+                'நிறுவனம்: '+('${(soc||'').replace(/'/g,"\\'")}'),
+                'வட்டம்: '+('${(g(row,'taluk')||'').replace(/'/g,"\\'")}'),
+                'கிடங்கு: '+('${(g(row,'godown')||'').replace(/'/g,"\\'")}'),
+                'நேர வகை: '+('${(g(row,'timetype')||'').replace(/'/g,"\\'")}'),
+                'PoS: '+('${(g(row,'pos')||'').replace(/'/g,"\\'")}'),
+                'அட்டைகள்: '+('${g(row,'cards')||''}'),
+                'விற்பனையாளர்: '+('${(g(row,'seller')||'').replace(/'/g,"\\'")}'),
+                'கைபேசி: '+('${g(row,'phone')||''}'),
+              ].filter(l=>!l.endsWith(': ')).join('\n');
+              navigator.clipboard.writeText(lines).then(()=>{this.textContent='✓ நகலெடுக்கப்பட்டது';setTimeout(()=>this.textContent='📋 எல்லாம் நகலெடு',1500)});"
+              style="flex:1;background:#1a2e2a;border:1px solid #2dd4bf44;color:#5eead4;border-radius:8px;padding:8px;font-size:11px;cursor:pointer;font-family:inherit">
+              📋 எல்லாம் நகலெடு
             </button>
           </div>
         </div>`;
